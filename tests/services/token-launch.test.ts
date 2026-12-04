@@ -128,6 +128,43 @@ describe('TokenLaunchService integration', () => {
 		}
 	});
 
+	test('getLaunchOptions lists both launch protocols', async () => {
+		const sdk = getTestSdk();
+		const options = await sdk.tokenLaunch.getLaunchOptions();
+
+		expect(options.transactionFormat).toBe('v1');
+		expect(options.launchProtocols.map((protocol) => protocol.launchProtocol).sort()).toEqual(['meteora', 'raydium']);
+
+		for (const protocol of options.launchProtocols) {
+			expect(typeof protocol.enabled).toBe('boolean');
+			expect(protocol.quoteTokens.length).toBeGreaterThan(0);
+			expect(() => new PublicKey(protocol.quoteTokens[0].mint)).not.toThrow();
+		}
+	});
+
+	test('launch rejects fee claimers whose bps do not sum to 10000 with invalid_request', async () => {
+		const sdk = getTestSdk();
+
+		try {
+			await sdk.tokenLaunch.launch({
+				launchProtocol: 'meteora',
+				wallet: testEnv.launchWallet,
+				token: {
+					name: testEnv.tokenLaunchName,
+					symbol: testEnv.tokenLaunchSymbol,
+					description: testEnv.tokenLaunchDescription,
+					imageUrl: 'https://bags.fm/logo.webp',
+				},
+				feeClaimers: [{ wallet: testEnv.launchWallet, bps: 5000 }],
+			});
+			expect.unreachable('launch should reject an incomplete fee split');
+		} catch (error) {
+			expect(error).toBeInstanceOf(ApiError);
+			expect((error as ApiError).status).toBe(400);
+			expect((error as ApiError).data?.errorCode).toBe('invalid_request');
+		}
+	});
+
 	test('getTokenLaunch returns null for an unknown mint', async () => {
 		const sdk = getTestSdk();
 		const tokenLaunch = await sdk.tokenLaunch.getTokenLaunch(PublicKey.unique());

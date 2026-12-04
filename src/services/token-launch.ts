@@ -16,6 +16,9 @@ import {
 	GetDammV2LaunchesResponse,
 	GetTokenLaunchBulkResponse,
 	GetTokenLaunchResponse,
+	LaunchOptionsResponse,
+	LaunchParams,
+	LaunchResponse,
 } from '../types/token-launch';
 import FormData from 'form-data';
 import { prepareImageForFormData } from '../utils/image';
@@ -237,5 +240,71 @@ export class TokenLaunchService extends BaseService {
 			transaction: VersionedTransaction.deserialize(decodedTransaction),
 			claimable: response.claimable,
 		};
+	}
+
+	/**
+	 * Get launch options
+	 *
+	 * Launch protocols, quote tokens, modes and fee claimer platforms accepted by `launch`.
+	 * Check `enabled` for the protocol before calling `launch`.
+	 *
+	 * @returns The launch options
+	 */
+	async getLaunchOptions(): Promise<LaunchOptionsResponse> {
+		return this.bagsApiClient.get<LaunchOptionsResponse>('/launch/options');
+	}
+
+	/**
+	 * Launch a token in a single call
+	 *
+	 * Uploads the image and metadata, claims a token mint, sets up the fee share config and
+	 * returns the launch transactions, usually one. Supports Meteora and Raydium.
+	 *
+	 * The returned transactions are partially signed **version 1** transactions, base64 encoded.
+	 * `@solana/web3.js` 1.x cannot deserialize them: sign the wire bytes with a version 1 capable
+	 * signer for each key in `requiredSigners`, without changing the message, and send them
+	 * base64-encoded in list order, waiting for each to confirm before one that lists it in
+	 * `dependsOn`.
+	 *
+	 * On failure an `ApiError` is thrown whose `data` is a `LaunchErrorResponse`. When it carries
+	 * `tokenMint`, retry with that `tokenMint` to resume the launch without claiming a second mint.
+	 *
+	 * @param params The launch parameters
+	 * @returns The launch details and the ordered transactions to sign
+	 */
+	async launch(params: LaunchParams): Promise<LaunchResponse> {
+		const body = {
+			launchProtocol: params.launchProtocol,
+			wallet: params.wallet.toBase58(),
+			token: params.token,
+			feeClaimers: params.feeClaimers.map((claimer) => ('wallet' in claimer ? { wallet: claimer.wallet.toBase58(), bps: claimer.bps } : claimer)),
+			quoteMint: params.quoteMint?.toBase58(),
+			initialBuyAmount: params.initialBuyAmount === undefined ? undefined : params.initialBuyAmount.toString(),
+			mode: params.mode,
+			partner: params.partner ? ('wallet' in params.partner ? { wallet: params.partner.wallet.toBase58() } : { refCode: params.partner.refCode }) : undefined,
+			manager: params.manager?.toBase58(),
+			dividendProfile: params.dividendProfile?.map((entry) => ({ mint: entry.mint.toBase58(), bps: entry.bps })),
+			tip: params.tip ? { wallet: params.tip.wallet.toBase58(), lamports: params.tip.lamports } : undefined,
+			tokenMint: params.tokenMint?.toBase58(),
+		};
+
+		if (params.image === undefined) {
+			return this.bagsApiClient.post<LaunchResponse>('/launch', body);
+		}
+
+		const imageData = await prepareImageForFormData(params.image);
+		const formData = new FormData();
+
+		formData.append('image', imageData.buffer, {
+			filename: imageData.filename,
+			contentType: imageData.contentType,
+		});
+		formData.append('payload', JSON.stringify(body));
+
+		return this.bagsApiClient.post<LaunchResponse>('/launch', formData, {
+			headers: {
+				...formData.getHeaders(),
+			},
+		});
 	}
 }

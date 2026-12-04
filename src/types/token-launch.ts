@@ -303,3 +303,161 @@ export interface ClaimDammV2VaultWireResponse {
 export type GetTokenLaunchResponse = TokenLaunchResponseItem | null;
 
 export type GetTokenLaunchBulkResponse = Array<TokenLaunchResponseItem | null>;
+
+/** Launchpad a `POST /launch` request targets. */
+export type LaunchProtocol = 'meteora' | 'raydium';
+
+/** Social platforms whose usernames resolve to a fee claimer wallet on `POST /launch`. */
+export type LaunchClaimerPlatform = 'twitter' | 'tiktok' | 'kick' | 'github' | 'moltbook' | 'domain';
+
+/** Bags Payout platforms; such a claimer must be the only one, at 10000 bps. */
+export type LaunchPayoutPlatform = 'venmo' | 'cashapp' | 'xmoney';
+
+export interface LaunchOptionsQuoteToken {
+	mint: string;
+	/** `null` when no token metadata names the mint. */
+	symbol: string | null;
+	decimals: number;
+	/** Mode ids a launch with this quote accepts; empty for Raydium. */
+	modes: string[];
+}
+
+export interface LaunchOptionsMode {
+	id: string;
+	name: string;
+	default: boolean;
+}
+
+export interface LaunchOptionsProtocol {
+	launchProtocol: LaunchProtocol;
+	/** Whether `POST /launch` currently accepts this protocol. */
+	enabled: boolean;
+	quoteTokens: LaunchOptionsQuoteToken[];
+	modes: LaunchOptionsMode[];
+	maxFeeClaimers: number;
+	/** Fee claimers besides the launcher that fit one transaction without extra options. A hint only. */
+	singleTransactionFeeClaimers: number;
+	/** Whether Bags Payout fee claimers are accepted. */
+	payout: boolean;
+	/** Lamports the launcher needs for rent and fees at one claimer, as a decimal string. */
+	minimumLauncherLamports: string | null;
+}
+
+export interface LaunchOptionsResponse {
+	transactionFormat: 'v1';
+	launchProtocols: LaunchOptionsProtocol[];
+	feeClaimerPlatforms: LaunchClaimerPlatform[];
+	payoutPlatforms: LaunchPayoutPlatform[];
+}
+
+export interface LaunchTokenParams {
+	/** 1 to 32 UTF-8 bytes. */
+	name: string;
+	/** 1 to 10 UTF-8 bytes; `BAGS` and `FINN` are reserved. */
+	symbol: string;
+	/** Required unless `metadataUri` is given. */
+	description?: string;
+	twitter?: string;
+	telegram?: string;
+	website?: string;
+	/** https URL of the image. Give exactly one of `image`, `token.imageUrl` and `token.metadataUri`. */
+	imageUrl?: string;
+	/** Ready https metadata URI, used on chain as given (at most 200 bytes). */
+	metadataUri?: string;
+}
+
+export type LaunchFeeClaimerParam = { wallet: PublicKey; bps: number } | { platform: LaunchClaimerPlatform | LaunchPayoutPlatform; username: string; bps: number };
+
+export interface LaunchParams {
+	launchProtocol: LaunchProtocol;
+	/** Launcher: signs, pays rent and is the fee share deployer. */
+	wallet: PublicKey;
+	token: LaunchTokenParams;
+	/** Image file, sent as multipart. Give exactly one of `image`, `token.imageUrl` and `token.metadataUri`. */
+	image?: ImageInput;
+	/** 1 to 100 entries; `bps` must sum to 10000. */
+	feeClaimers: LaunchFeeClaimerParam[];
+	/** Defaults to SOL. Non-SOL quotes are Meteora only. */
+	quoteMint?: PublicKey;
+	/** Initial buy in raw units of the quote mint. */
+	initialBuyAmount?: bigint | string;
+	/** Launch mode id from `getLaunchOptions`; Meteora only. */
+	mode?: string;
+	partner?: { refCode: string } | { wallet: PublicKey };
+	/** Wallet allowed to change the fee claimers later. */
+	manager?: PublicKey;
+	/** Meteora with SOL only; `bps` must sum to 10000. */
+	dividendProfile?: Array<{ mint: PublicKey; bps: number }>;
+	tip?: { wallet: PublicKey; lamports: number };
+	/** Only to resume a launch: the `tokenMint` from an earlier failed call's error data. */
+	tokenMint?: PublicKey;
+}
+
+/** One launch transaction: a partially signed version 1 transaction, base64 encoded. */
+export interface LaunchTransactionStage {
+	/** `<kind>:<position>`, e.g. `launch:0`. */
+	id: string;
+	kind: 'config' | 'launch';
+	/** Ids that must confirm before this transaction is sent. */
+	dependsOn: string[];
+	format: 'v1';
+	encoding: 'base64';
+	transaction: string;
+	/** Hex SHA-256 of the message bytes. */
+	messageSha256: string;
+	/** Signers whose signatures are still missing (the launcher). */
+	requiredSigners: string[];
+	lifetime: { blockhash: string; lastValidBlockHeight: string };
+}
+
+export interface LaunchResolvedClaimer {
+	wallet: string;
+	bps: number;
+	platform?: LaunchClaimerPlatform | LaunchPayoutPlatform;
+	username?: string;
+}
+
+export interface LaunchResponse {
+	contractVersion: 1;
+	launch: {
+		tokenMint: string;
+		launchProtocol: LaunchProtocol;
+		quoteMint: string;
+		metadataUri: string;
+		status: 'PRE_LAUNCH';
+	};
+	feeShare: {
+		config: string;
+		manager: string | null;
+		claimers: LaunchResolvedClaimer[];
+	};
+	transactions: LaunchTransactionStage[];
+}
+
+export type LaunchErrorCode =
+	| 'invalid_request'
+	| 'claimer_not_found'
+	| 'duplicate_claimer'
+	| 'partner_not_found'
+	| 'image_invalid'
+	| 'metadata_invalid'
+	| 'unsupported_option'
+	| 'payout_refused'
+	| 'simulation_failed'
+	| 'unauthorized'
+	| 'launch_not_found'
+	| 'launch_conflict'
+	| 'pending_reconciliation'
+	| 'claimer_lookup_unavailable'
+	| 'mint_unavailable'
+	| 'rpc_unavailable'
+	| 'raydium_tier_changed';
+
+/** Body of a failed `POST /launch`, available as `ApiError.data`. */
+export interface LaunchErrorResponse {
+	success: false;
+	response: string;
+	errorCode?: LaunchErrorCode;
+	/** Present when the failure came after a mint was claimed; pass it back as `tokenMint` to resume. */
+	tokenMint?: string;
+}
