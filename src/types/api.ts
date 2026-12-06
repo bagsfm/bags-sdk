@@ -361,3 +361,52 @@ export type UpdateFeeShareConfigParams = {
 	baseMint: PublicKey;
 	additionalLookupTables?: Array<PublicKey>;
 };
+
+/** Launchpad a Bags pool was launched on. */
+export type BagsPoolLaunchProtocol = 'Meteora' | 'Raydium';
+
+/** `launchProtocol` filter of `GET /solana/bags/pools`. Case-insensitive on the API; `all` lists both launchpads. */
+export type BagsPoolsLaunchProtocolFilter = 'meteora' | 'raydium' | 'all';
+
+export type GetBagsPoolsOptions = {
+	/** Only pools that have graduated: a DAMM v2 pool for Meteora, a CPMM pool for Raydium. Defaults to false. */
+	onlyMigrated?: boolean;
+	/** Which launchpad to list. The API defaults to `meteora` when omitted. */
+	launchProtocol?: BagsPoolsLaunchProtocolFilter;
+};
+
+export type BagsMeteoraPool = {
+	tokenMint: string;
+	launchProtocol: 'Meteora';
+	dbcPoolKey: string;
+	dbcConfigKey?: string;
+	/** Present once the pool has migrated to DAMM v2. */
+	dammV2PoolKey?: string;
+};
+
+export type BagsRaydiumPool = {
+	tokenMint: string;
+	launchProtocol: 'Raydium';
+	launchLabPoolKey: string;
+	launchLabPlatformConfig?: string;
+	/** Present once the pool has migrated to CPMM. */
+	cpmmPoolKey?: string;
+};
+
+/** An item of `GET /solana/bags/pools`; narrow on `launchProtocol` to read the protocol's pool keys. */
+export type BagsPool = BagsMeteoraPool | BagsRaydiumPool;
+
+export type GetBagsPoolsApiResponse = Array<BagsPool>;
+
+/** Response of `GET /solana/bags/pools/token-mint`. Pool keys are present for the pool's launchpad only. */
+export type BagsPoolByTokenMint = {
+	tokenMint: string;
+	launchProtocol: BagsPoolLaunchProtocol;
+	dbcPoolKey?: string;
+	dbcConfigKey?: string;
+	dammV2PoolKey?: string;
+	launchLabPoolKey?: string;
+	cpmmPoolKey?: string;
+	/** Bags config type of the DBC config; null for pools without one (Raydium). */
+	bagsConfigType: (typeof BAGS_CONFIG_TYPE)[keyof typeof BAGS_CONFIG_TYPE] | null;
+};
