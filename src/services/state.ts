@@ -6,12 +6,15 @@ import type {
 	BagsGetFeeShareWalletV2Response,
 	BagsGetFeeShareWalletV2SolState,
 	BagsGetFeeShareWalletV2State,
+	BagsPoolByTokenMint,
 	BagsTokenLeaderBoardItem,
 	EvmTokenCreator,
 	FeeShareWalletChain,
 	GetGlobalClaimFeedV2Options,
 	GetGlobalClaimFeedV2Response,
 	GetLaunchWalletV2BulkRequestItem,
+	GetBagsPoolsApiResponse,
+	GetBagsPoolsOptions,
 	GetPoolConfigKeyByFeeClaimerVaultApiResponse,
 	GetTokenClaimEventsSuccessResponse,
 	GetTokenClaimStatsV2Response,
@@ -214,6 +217,43 @@ export class StateService {
 		const configKeys = response.poolConfigKeys.filter((key) => key !== null).map((key) => new PublicKey(key));
 
 		return configKeys;
+	}
+
+	/**
+	 * List Bags pools
+	 *
+	 * Without `launchProtocol` the API lists Meteora pools only; pass `launchProtocol: 'all'` to list every Bags pool.
+	 * Each item names its `launchProtocol`, which tells which pool keys it carries.
+	 *
+	 * @param options Optional filters: `onlyMigrated` (graduated pools only) and `launchProtocol` (`meteora`, `raydium` or `all`)
+	 * @returns The Bags pools matching the filters
+	 */
+	async getBagsPools(options: GetBagsPoolsOptions = {}): Promise<GetBagsPoolsApiResponse> {
+		const params: Record<string, string> = {};
+
+		if (options.onlyMigrated !== undefined) {
+			params.onlyMigrated = String(options.onlyMigrated);
+		}
+
+		if (options.launchProtocol !== undefined) {
+			params.launchProtocol = options.launchProtocol;
+		}
+
+		return this.bagsApiClient.get<GetBagsPoolsApiResponse>('/solana/bags/pools', { params });
+	}
+
+	/**
+	 * Get the Bags pool of a token mint
+	 *
+	 * @param tokenMint The mint of the token to get the pool for
+	 * @returns The pool's keys for its launchpad, its `launchProtocol`, and its Bags config type
+	 */
+	async getBagsPoolByTokenMint(tokenMint: PublicKey): Promise<BagsPoolByTokenMint> {
+		return this.bagsApiClient.get<BagsPoolByTokenMint>('/solana/bags/pools/token-mint', {
+			params: {
+				tokenMint: tokenMint.toBase58(),
+			},
+		});
 	}
 
 	/**

@@ -197,5 +197,45 @@ describe('StateService integration', () => {
 		await expect(state.getGlobalClaimFeedV2({ limit: 0 })).rejects.toThrow();
 		await expect(state.getGlobalClaimFeedV2({ limit: 101 })).rejects.toThrow();
 	});
+	test('getBagsPools with launchProtocol all lists pools of both launchpads, each naming its protocol', async () => {
+		const { state } = getTestSdk();
+		const pools = await state.getBagsPools({ launchProtocol: 'all' });
+
+		expect(Array.isArray(pools)).toBe(true);
+		expect(pools.length).toBeGreaterThan(0);
+
+		for (const pool of pools.slice(0, 50)) {
+			expect(['Meteora', 'Raydium']).toContain(pool.launchProtocol);
+			expect(() => new PublicKey(pool.tokenMint)).not.toThrow();
+
+			if (pool.launchProtocol === 'Meteora') {
+				expect(typeof pool.dbcPoolKey).toBe('string');
+			} else {
+				expect(typeof pool.launchLabPoolKey).toBe('string');
+			}
+		}
+	});
+
+	test('getBagsPools defaults to Meteora pools and honours onlyMigrated', async () => {
+		const { state } = getTestSdk();
+		const migrated = await state.getBagsPools({ onlyMigrated: true });
+
+		expect(Array.isArray(migrated)).toBe(true);
+
+		for (const pool of migrated.slice(0, 50)) {
+			expect(pool.launchProtocol).toBe('Meteora');
+			if (pool.launchProtocol === 'Meteora') {
+				expect(typeof pool.dammV2PoolKey).toBe('string');
+			}
+		}
+	});
+
+	test('getBagsPoolByTokenMint returns the pool of the requested token mint', async () => {
+		const { state } = getTestSdk();
+		const pool = await state.getBagsPoolByTokenMint(testEnv.tokenMint);
+
+		expect(pool.tokenMint).toBe(testEnv.tokenMint.toBase58());
+		expect(['Meteora', 'Raydium']).toContain(pool.launchProtocol);
+	});
 });
 
