@@ -1,4 +1,8 @@
-import { Commitment, Connection, PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { createKeyPairFromBytes } from '@solana/keys';
+import { getBase64EncodedWireTransaction, getSignatureFromTransaction, getTransactionDecoder, signTransaction } from '@solana/transactions';
+import { Commitment, Connection, Keypair, PublicKey, VersionedTransaction } from '@solana/web3.js';
+import { ApiError } from '../api/bags-client';
+import { sleep } from '../utils/helpers';
 import { BaseService } from './base';
 import bs58 from 'bs58';
 import {
@@ -16,6 +20,9 @@ import {
 	GetDammV2LaunchesResponse,
 	GetTokenLaunchBulkResponse,
 	GetTokenLaunchResponse,
+	LaunchOptionsResponse,
+	LaunchParams,
+	LaunchResponse,
 } from '../types/token-launch';
 import FormData from 'form-data';
 import { prepareImageForFormData } from '../utils/image';
@@ -27,7 +34,7 @@ export class TokenLaunchService extends BaseService {
 	}
 
 	/**
-	 * Get token launch transaction
+	 * @deprecated For new launches use launch() and signAndSendLaunch().
 	 *
 	 * @param params The parameters for the token launch transaction
 	 * @returns The token launch transaction
@@ -50,7 +57,7 @@ export class TokenLaunchService extends BaseService {
 	}
 
 	/**
-	 * Create token info and metadata
+	 * @deprecated New launches include metadata in launch().
 	 *
 	 * Server requires an image. You can either:
 	 * - provide an image file via `params.image` (uploaded to the EP), or
@@ -104,7 +111,7 @@ export class TokenLaunchService extends BaseService {
 	}
 
 	/**
-	 * Create a DAMM v2 direct launch transaction bundle
+	 * @deprecated Direct DAMM v2 creation was retired. Use launch() for a Meteora bonding curve.
 	 *
 	 * Builds the partially-signed transaction bundle that launches a token previously
 	 * registered via `createTokenInfoAndMetadata` straight into a single-sided DAMM v2
@@ -237,5 +244,92 @@ export class TokenLaunchService extends BaseService {
 			transaction: VersionedTransaction.deserialize(decodedTransaction),
 			claimable: response.claimable,
 		};
+	}
+
+	/** Discover enabled launch protocols, quotes, modes and fee recipients. */
+	async getLaunchOptions(): Promise<LaunchOptionsResponse> {
+		return this.bagsApiClient.get<LaunchOptionsResponse>('/launch/options');
+	}
+
+	/**
+	 * Reserve a mint and build partially signed v1 transactions. Keep launch.tokenMint
+	 * (or ApiError.data.tokenMint) to resume with the same request after a failure.
+	 */
+	async launch({ image, initialBuyAmount, ...params }: LaunchParams): Promise<LaunchResponse> {
+		// PublicKey.toJSON() encodes addresses as base58, including nested fee claimers.
+		const body = { ...params, initialBuyAmount: initialBuyAmount?.toString() };
+		if (image === undefined) {
+			return this.bagsApiClient.post<LaunchResponse>('/launch', body);
+		}
+
+		const { buffer, filename, contentType } = await prepareImageForFormData(image);
+		const form = new FormData();
+		form.append('payload', JSON.stringify(body));
+		form.append('image', buffer, { filename, contentType });
+		return this.bagsApiClient.post<LaunchResponse>('/launch', form, { headers: form.getHeaders() });
+	}
+
+	/** Co-sign each v1 stage without changing the message and confirm it before the next. */
+	async signAndSendLaunch(plan: LaunchResponse, launcher: Keypair): Promise<string[]> {
+		if (plan.contractVersion !== 1 || plan.transactions[plan.transactions.length - 1]?.kind !== 'launch') {
+			throw new Error('Invalid launch plan');
+		}
+		if (!globalThis.crypto?.subtle) throw new Error('Launch signing requires Web Crypto (Node.js 22.12+).');
+		const key = await createKeyPairFromBytes(launcher.secretKey);
+		const signatures = new Map<string, string>();
+		for (const stage of plan.transactions) {
+			if (stage.format !== 'v1' || stage.encoding !== 'base64' || signatures.has(stage.id) || stage.dependsOn.some((id) => !signatures.has(id))) {
+				throw new Error(`Invalid launch stage: ${stage.id}`);
+			}
+			if (stage.requiredSigners.length !== 1 || stage.requiredSigners[0] !== launcher.publicKey.toBase58()) {
+				throw new Error(`Unexpected signer for ${stage.id}`);
+			}
+
+			const tx = getTransactionDecoder().decode(Buffer.from(stage.transaction, 'base64'));
+			if (!Object.entries(tx.signatures).some(([address, signature]) => address === stage.requiredSigners[0] && signature === null)) {
+				throw new Error(`Missing launcher signature slot for ${stage.id}`);
+			}
+			const digest = await globalThis.crypto.subtle.digest('SHA-256', tx.messageBytes.slice());
+			if (tx.messageBytes[0] !== 0x81 || Buffer.from(digest).toString('hex') !== stage.messageSha256) {
+				throw new Error(`Invalid v1 message for ${stage.id}`);
+			}
+			const lastValidBlockHeight = Number(stage.lifetime.lastValidBlockHeight);
+			if (!Number.isSafeInteger(lastValidBlockHeight) || lastValidBlockHeight <= 0) {
+				throw new Error(`Invalid block height for ${stage.id}`);
+			}
+			const signed = await signTransaction([key], tx);
+			const signature = getSignatureFromTransaction(signed);
+			try {
+				await this.sendLaunchStage(signature, getBase64EncodedWireTransaction(signed), lastValidBlockHeight);
+			} catch (error) {
+				throw new Error(`Launch stage ${stage.id} failed (${signature}): ${error instanceof Error ? error.message : String(error)}`);
+			}
+			signatures.set(stage.id, signature);
+		}
+		return [...signatures.values()];
+	}
+
+	private async sendLaunchStage(signature: string, transaction: string, lastValidBlockHeight: number): Promise<void> {
+		const payload = { transaction, encoding: 'base64' };
+		while (true) {
+			const expired = (await this.connection.getBlockHeight('confirmed')) > lastValidBlockHeight;
+			if (!expired) {
+				// A timeout or 5xx can follow a successful broadcast. Only retry the same signed bytes.
+				const sent = await this.bagsApiClient.post<string>('/solana/send-transaction', payload).catch((error) => {
+					if (!(error instanceof ApiError) || (error.status !== undefined && error.status < 500)) throw error;
+					return null;
+				});
+				if (sent !== null && sent !== signature) throw new Error('Unexpected transaction signature');
+				await sleep(2000);
+			}
+
+			// Check once more at expiry in case the previous submission landed.
+			const {
+				value: [status],
+			} = await this.connection.getSignatureStatuses([signature]);
+			if (status?.err) throw new Error(JSON.stringify(status.err));
+			if (status?.confirmationStatus === 'finalized' || (status?.confirmationStatus === 'confirmed' && this.commitment !== 'finalized')) return;
+			if (expired) throw new Error('Blockhash expired before confirmation');
+		}
 	}
 }

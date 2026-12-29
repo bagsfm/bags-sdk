@@ -303,3 +303,135 @@ export interface ClaimDammV2VaultWireResponse {
 export type GetTokenLaunchResponse = TokenLaunchResponseItem | null;
 
 export type GetTokenLaunchBulkResponse = Array<TokenLaunchResponseItem | null>;
+
+export type LaunchProtocol = 'meteora' | 'raydium';
+export type LaunchClaimerPlatform = 'twitter' | 'tiktok' | 'kick' | 'github' | 'moltbook' | 'domain';
+export type LaunchPayoutPlatform = 'venmo' | 'cashapp' | 'xmoney';
+
+export interface LaunchOptionsResponse {
+	transactionFormat: 'v1';
+	launchProtocols: Array<{
+		launchProtocol: LaunchProtocol;
+		enabled: boolean;
+		quoteTokens: Array<{ mint: string; symbol: string | null; decimals: number; modes: string[] }>;
+		modes: Array<{ id: string; name: string; default: boolean }>;
+		maxFeeClaimers: number;
+		singleTransactionFeeClaimers: number;
+		payout: boolean;
+		minimumLauncherLamports: string | null;
+	}>;
+	feeClaimerPlatforms: LaunchClaimerPlatform[];
+	payoutPlatforms: LaunchPayoutPlatform[];
+}
+
+export interface LaunchTokenParams {
+	/** 1 to 32 UTF-8 bytes. */
+	name: string;
+	/** 1 to 10 UTF-8 bytes. BAGS and FINN are reserved. */
+	symbol: string;
+	/** Required unless `metadataUri` is given. */
+	description?: string;
+	twitter?: string;
+	telegram?: string;
+	website?: string;
+	/** https URL of the image. Give exactly one of `image`, `token.imageUrl` and `token.metadataUri`. */
+	imageUrl?: string;
+	/** Ready https metadata URI, used on chain as given (at most 200 bytes). */
+	metadataUri?: string;
+}
+
+export type LaunchFeeClaimerParam = { wallet: PublicKey; bps: number } | { platform: LaunchClaimerPlatform | LaunchPayoutPlatform; username: string; bps: number };
+
+export interface LaunchParams {
+	launchProtocol: LaunchProtocol;
+	/** Launcher: signs, pays rent and is the fee share deployer. */
+	wallet: PublicKey;
+	token: LaunchTokenParams;
+	/** Image file, sent as multipart. Give exactly one of `image`, `token.imageUrl` and `token.metadataUri`. */
+	image?: File | Blob | Buffer;
+	/** 1 to 100 entries totaling 10,000 bps. */
+	feeClaimers: LaunchFeeClaimerParam[];
+	/** Defaults to SOL. Non-SOL quotes are Meteora only. */
+	quoteMint?: PublicKey;
+	/** Initial buy in raw units of the quote mint. */
+	initialBuyAmount?: bigint | string;
+	/** Meteora mode ID supported by the selected quote. */
+	mode?: string;
+	partner?: { refCode: string } | { wallet: PublicKey };
+	/** Wallet allowed to change the fee claimers later. */
+	manager?: PublicKey;
+	/** Meteora with SOL only. Shares must total 10,000 bps. */
+	dividendProfile?: Array<{ mint: PublicKey; bps: number }>;
+	tip?: { wallet: PublicKey; lamports: number };
+	/** Only to resume a launch: the `tokenMint` from an earlier failed call's error data. */
+	tokenMint?: PublicKey;
+}
+
+/** One launch transaction: a partially signed version 1 transaction, base64 encoded. */
+export interface LaunchTransactionStage {
+	/** `<kind>:<position>`, e.g. `launch:0`. */
+	id: string;
+	kind: 'config' | 'launch';
+	/** Ids that must confirm before this transaction is sent. */
+	dependsOn: string[];
+	format: 'v1';
+	encoding: 'base64';
+	transaction: string;
+	/** Hex SHA-256 of the message bytes. */
+	messageSha256: string;
+	/** Signers whose signatures are still missing (the launcher). */
+	requiredSigners: string[];
+	lifetime: { blockhash: string; lastValidBlockHeight: string };
+}
+
+export interface LaunchResolvedClaimer {
+	wallet: string;
+	bps: number;
+	platform?: LaunchClaimerPlatform | LaunchPayoutPlatform;
+	username?: string;
+}
+
+export interface LaunchResponse {
+	contractVersion: 1;
+	launch: {
+		tokenMint: string;
+		launchProtocol: LaunchProtocol;
+		quoteMint: string;
+		metadataUri: string;
+		status: 'PRE_LAUNCH';
+	};
+	feeShare: {
+		config: string;
+		manager: string | null;
+		claimers: LaunchResolvedClaimer[];
+	};
+	transactions: LaunchTransactionStage[];
+}
+
+export type LaunchErrorCode =
+	| 'invalid_request'
+	| 'claimer_not_found'
+	| 'duplicate_claimer'
+	| 'partner_not_found'
+	| 'image_invalid'
+	| 'metadata_invalid'
+	| 'unsupported_option'
+	| 'payout_refused'
+	| 'simulation_failed'
+	| 'unauthorized'
+	| 'launch_not_found'
+	| 'launch_conflict'
+	| 'pending_reconciliation'
+	| 'claimer_lookup_unavailable'
+	| 'mint_unavailable'
+	| 'rpc_unavailable'
+	| 'raydium_tier_changed';
+
+/** Body of a failed `POST /launch`, available as `ApiError.data`. */
+export interface LaunchErrorResponse {
+	success: false;
+	response: string;
+	errorCode?: LaunchErrorCode;
+	/** Present when the failure came after a mint was claimed; pass it back as `tokenMint` to resume. */
+	tokenMint?: string;
+}

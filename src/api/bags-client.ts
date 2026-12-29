@@ -16,7 +16,7 @@ export class BagsApiClient {
 		if (data.success == true) {
 			return data.response;
 		} else {
-			throw new ApiError(data.error, response.config, response.status, data);
+			throw new ApiError(data.error ?? data.response, response.config, response.status, data);
 		}
 	}
 
@@ -92,6 +92,8 @@ export function createBagsAxiosInstance(baseUrl: string, apiKey: string, additio
 
 				if (d && typeof d === 'object' && 'success' in d && d.success === false && 'error' in d) {
 					msg = d.error as string;
+				} else if (d && typeof d === 'object' && 'response' in d && typeof d.response === 'string') {
+					msg = d.response;
 				} else if (d && typeof d === 'object' && 'message' in d) {
 					msg = d.message as string;
 				} else if (status) {

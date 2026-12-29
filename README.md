@@ -45,6 +45,32 @@ const claimable = await sdk.fee.getAllClaimablePositions(walletPublicKey);
 console.log('Claimable positions:', claimable);
 ```
 
+## Launch a token
+
+Use Node.js 22.12+ for Solana v1 signing. This example uses the SDK above and a local web3.js `Keypair` named `launcher`. Replace the image URL before running it.
+
+```typescript
+const options = await sdk.tokenLaunch.getLaunchOptions();
+const protocol = options.launchProtocols.find(p => p.launchProtocol === 'raydium');
+if (!protocol?.enabled) throw new Error('Raydium is unavailable');
+
+const plan = await sdk.tokenLaunch.launch({
+  launchProtocol: protocol.launchProtocol,
+  wallet: launcher.publicKey,
+  token: { name: 'My Token', symbol: 'COIN', description: 'My token', imageUrl: 'https://example.com/coin.png' },
+  feeClaimers: [{ wallet: launcher.publicKey, bps: 10000 }],
+  initialBuyAmount: '10000000', // raw quote units, here 0.01 SOL
+});
+console.log('Reserved mint:', plan.launch.tokenMint);
+const signatures = await sdk.tokenLaunch.signAndSendLaunch(plan, launcher);
+```
+
+For Meteora, choose a `mode` from the selected quote's `modes` and set `quoteMint` for non-SOL pairs. For a file upload, pass `image` alongside `token` and omit `imageUrl`.
+
+To earn partner fees, [create a partner key](https://docs.bags.fm/how-to-guides/create-partner-key), pass `partner: { wallet: partnerWallet }` or `partner: { refCode: 'yourCode' }`, then [claim partner fees](https://docs.bags.fm/how-to-guides/claim-partner-fees).
+
+Save the mint before signing. To resume, repeat the same request with `tokenMint: new PublicKey(mint)`. A failed build may also return the reserved mint in `ApiError.data.tokenMint`. External signers should follow the [v1 signing guide](https://docs.bags.fm/how-to-guides/launch-token).
+
 ## API Reference
 
 ### BagsSDK
@@ -116,7 +142,7 @@ import {
 
 ## Requirements
 
-- Node.js >= 18.0.0
+- Node.js >= 22.12.0
 - A Bags API key (get one at [https://dev.bags.fm](https://dev.bags.fm))
 - A Solana RPC provider (we recommend [Helius](https://helius.dev) - they offer a free tier)
 

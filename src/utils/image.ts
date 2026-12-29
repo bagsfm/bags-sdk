@@ -18,7 +18,7 @@ export interface ImageFormDataOptions {
  */
 export async function prepareImageForFormData(image: ImageInput, options: ImageFormDataOptions = {}): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
 	// More robust type detection
-	const isFile = image instanceof File || (image && typeof image === 'object' && 'name' in image && 'arrayBuffer' in image);
+	const isFile = (typeof File !== 'undefined' && image instanceof File) || (image && typeof image === 'object' && 'name' in image && 'arrayBuffer' in image);
 	const isBlob = image instanceof Blob || (image && typeof image === 'object' && 'arrayBuffer' in image && 'type' in image && !('name' in image));
 	const isBlobLike = image && typeof image === 'object' && typeof image.arrayBuffer === 'function';
 
@@ -115,7 +115,7 @@ export async function prepareImageForFormData(image: ImageInput, options: ImageF
  * @returns string - The detected type
  */
 export function detectImageInputType(image: ImageInput): string {
-	if (image instanceof File) return 'File';
+	if (typeof File !== 'undefined' && image instanceof File) return 'File';
 	if (image instanceof Blob) return 'Blob';
 	if (Buffer.isBuffer(image)) return 'Buffer';
 	if (image && typeof image === 'object' && 'value' in image && 'options' in image) return 'FormDataObject';
