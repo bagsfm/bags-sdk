@@ -311,12 +311,20 @@ export class TokenLaunchService extends BaseService {
 
 	private async sendLaunchStage(signature: string, transaction: string, lastValidBlockHeight: number): Promise<void> {
 		const payload = { transaction, encoding: 'base64' };
-		while (true) {
+		let canRelay = true;
+		// Bound the wait even if the RPC keeps returning a stale height or status.
+		const maxPolls = 90;
+		for (let poll = 0; poll < maxPolls; poll++) {
 			const expired = (await this.connection.getBlockHeight('confirmed')) > lastValidBlockHeight;
-			if (!expired) {
-				// A timeout or 5xx can follow a successful broadcast. Only retry the same signed bytes.
+			if (expired) canRelay = false;
+			if (canRelay) {
 				const sent = await this.bagsApiClient.post<string>('/solana/send-transaction', payload).catch((error) => {
-					if (!(error instanceof ApiError) || (error.status !== undefined && error.status < 500)) throw error;
+					if (!(error instanceof ApiError)) throw error;
+					if (error.status !== undefined && error.status < 500) {
+						if (poll === 0) throw error;
+						// A rejected resend says nothing about an earlier broadcast. Poll without sending again.
+						canRelay = false;
+					}
 					return null;
 				});
 				if (sent !== null && sent !== signature) throw new Error('Unexpected transaction signature');
@@ -328,8 +336,13 @@ export class TokenLaunchService extends BaseService {
 				value: [status],
 			} = await this.connection.getSignatureStatuses([signature]);
 			if (status?.err) throw new Error(JSON.stringify(status.err));
-			if (status?.confirmationStatus === 'finalized' || (status?.confirmationStatus === 'confirmed' && this.commitment !== 'finalized')) return;
+			if (status?.confirmationStatus === 'finalized') return;
+			if (status?.confirmationStatus === 'confirmed') {
+				if (this.commitment !== 'finalized') return;
+				canRelay = false;
+			}
 			if (expired && !status) throw new Error('Blockhash expired before confirmation');
 		}
+		throw new Error('Timed out waiting for confirmation. Check the signature before resuming.');
 	}
 }

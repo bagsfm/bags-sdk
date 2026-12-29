@@ -184,3 +184,30 @@ test('includes the signed transaction ID and stops on rejection or a different s
 	expect(post).toHaveBeenCalledTimes(2);
 	expect(connection.getSignatureStatuses).not.toHaveBeenCalled();
 });
+
+test('keeps checking a possible broadcast after a rejected resend', async () => {
+	const transactions = [await stage('launch')];
+	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
+	const post = vi
+		.spyOn(BagsApiClient.prototype, 'post')
+		.mockRejectedValueOnce(new ApiError('Bad gateway', {}, 502))
+		.mockRejectedValue(new ApiError('Already processed', {}, 400));
+	vi.mocked(connection.getSignatureStatuses).mockResolvedValueOnce(result(null)).mockResolvedValueOnce(result(null));
+	await expect(service.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).resolves.toEqual([signature]);
+	expect(post).toHaveBeenCalledTimes(2);
+	expect(post.mock.calls[0]).toEqual(post.mock.calls[1]);
+	expect(connection.getSignatureStatuses).toHaveBeenCalledTimes(3);
+});
+
+test('stops polling a stale processed signature after expiry', async () => {
+	const transactions = [await stage('launch')];
+	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
+	const post = vi.spyOn(BagsApiClient.prototype, 'post').mockResolvedValue(signature);
+	vi.mocked(connection.getBlockHeight).mockResolvedValueOnce(123).mockResolvedValue(124);
+	vi.mocked(connection.getSignatureStatuses).mockImplementation(async () => {
+		if (vi.mocked(connection.getSignatureStatuses).mock.calls.length > 100) throw new Error('Unbounded polling');
+		return { context: { slot: 3 }, value: [{ ...confirmed, confirmationStatus: 'processed' }] };
+	});
+	await expect(service.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).rejects.toThrow(`(${signature}): Timed out`);
+	expect(post).toHaveBeenCalledTimes(1);
+});
