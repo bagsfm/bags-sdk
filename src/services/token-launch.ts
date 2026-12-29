@@ -320,16 +320,16 @@ export class TokenLaunchService extends BaseService {
 					return null;
 				});
 				if (sent !== null && sent !== signature) throw new Error('Unexpected transaction signature');
-				await sleep(2000);
 			}
+			await sleep(2000);
 
-			// Check once more at expiry in case the previous submission landed.
+			// A landed transaction can finalize after the blockhash expires.
 			const {
 				value: [status],
 			} = await this.connection.getSignatureStatuses([signature]);
 			if (status?.err) throw new Error(JSON.stringify(status.err));
 			if (status?.confirmationStatus === 'finalized' || (status?.confirmationStatus === 'confirmed' && this.commitment !== 'finalized')) return;
-			if (expired) throw new Error('Blockhash expired before confirmation');
+			if (expired && !status) throw new Error('Blockhash expired before confirmation');
 		}
 	}
 }

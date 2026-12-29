@@ -156,6 +156,21 @@ test('checks for a late confirmation at expiry after a relay 5xx', async () => {
 	expect(post).toHaveBeenCalledTimes(1);
 });
 
+test('waits for finalization without resending when a confirmed stage outlives the blockhash', async () => {
+	const finalized = new TokenLaunchService('test', connection, 'finalized');
+	const transactions = [await stage('launch')];
+	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
+	const post = vi.spyOn(BagsApiClient.prototype, 'post').mockResolvedValue(signature);
+	vi.mocked(connection.getBlockHeight).mockResolvedValueOnce(123).mockResolvedValue(124);
+	vi.mocked(connection.getSignatureStatuses)
+		.mockResolvedValueOnce(result(confirmed))
+		.mockResolvedValueOnce(result(confirmed))
+		.mockResolvedValue({ context: { slot: 3 }, value: [{ ...confirmed, confirmationStatus: 'finalized', confirmations: null }] });
+	await expect(finalized.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).resolves.toEqual([signature]);
+	expect(post).toHaveBeenCalledTimes(1);
+	expect(helpers.sleep).toHaveBeenCalledTimes(3);
+});
+
 test('includes the signed transaction ID and stops on rejection or a different signature', async () => {
 	const transactions = [await stage('launch')];
 	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
