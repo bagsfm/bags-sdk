@@ -43,6 +43,7 @@ export class ApiError extends Error {
 	public url: string;
 	public method?: string;
 	public status?: number;
+	public retryAfter?: string;
 	/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 	public data?: any;
 
@@ -106,6 +107,8 @@ export function createBagsAxiosInstance(baseUrl: string, apiKey: string, additio
 			}
 
 			const apiErr = new ApiError(msg, cfg, status, payload);
+			const retryAfter = err.response?.headers?.['retry-after'];
+			if (typeof retryAfter === 'string') apiErr.retryAfter = retryAfter;
 			return Promise.reject(apiErr);
 		}
 	);

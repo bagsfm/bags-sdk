@@ -211,3 +211,20 @@ test('stops polling a stale processed signature after expiry', async () => {
 	await expect(service.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).rejects.toThrow(`(${signature}): Timed out`);
 	expect(post).toHaveBeenCalledTimes(1);
 });
+
+test('polls during a temporary rate limit and resends identical bytes when it lifts', async () => {
+	const transactions = [await stage('launch')];
+	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
+	const limited = Object.assign(new ApiError('Rate limited', {}, 429), { retryAfter: '4' });
+	const post = vi.spyOn(BagsApiClient.prototype, 'post').mockRejectedValueOnce(new ApiError('Lost reply', {})).mockRejectedValueOnce(limited).mockResolvedValue(signature);
+	let now = 0;
+	vi.spyOn(Date, 'now').mockImplementation(() => now);
+	vi.mocked(helpers.sleep).mockImplementation(async (ms) => {
+		now += ms;
+	});
+	vi.mocked(connection.getSignatureStatuses).mockImplementation(async () => result(now >= 8000 ? confirmed : null));
+	await expect(service.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).resolves.toEqual([signature]);
+	expect(post).toHaveBeenCalledTimes(3);
+	expect(post.mock.calls[2]).toEqual(post.mock.calls[0]);
+	expect(connection.getSignatureStatuses).toHaveBeenCalledTimes(4);
+});

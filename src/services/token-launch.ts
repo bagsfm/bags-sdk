@@ -311,19 +311,24 @@ export class TokenLaunchService extends BaseService {
 
 	private async sendLaunchStage(signature: string, transaction: string, lastValidBlockHeight: number): Promise<void> {
 		const payload = { transaction, encoding: 'base64' };
-		let canRelay = true;
+		let relayAt = 0;
 		// Bound the wait even if the RPC keeps returning a stale height or status.
 		const maxPolls = 90;
 		for (let poll = 0; poll < maxPolls; poll++) {
 			const expired = (await this.connection.getBlockHeight('confirmed')) > lastValidBlockHeight;
-			if (expired) canRelay = false;
-			if (canRelay) {
+			if (expired) relayAt = Infinity;
+			if (Date.now() >= relayAt) {
 				const sent = await this.bagsApiClient.post<string>('/solana/send-transaction', payload).catch((error) => {
 					if (!(error instanceof ApiError)) throw error;
-					if (error.status !== undefined && error.status < 500) {
+					if (error.status !== undefined && error.status < 500 && ![408, 425, 429].includes(error.status)) {
 						if (poll === 0) throw error;
 						// A rejected resend says nothing about an earlier broadcast. Poll without sending again.
-						canRelay = false;
+						relayAt = Infinity;
+					} else {
+						const retryAfter = error.retryAfter ?? error.data?.resetTime;
+						if (typeof retryAfter === 'string') {
+							relayAt = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter) || 0;
+						}
 					}
 					return null;
 				});
@@ -339,7 +344,7 @@ export class TokenLaunchService extends BaseService {
 			if (status?.confirmationStatus === 'finalized') return;
 			if (status?.confirmationStatus === 'confirmed') {
 				if (this.commitment !== 'finalized') return;
-				canRelay = false;
+				relayAt = Infinity;
 			}
 			if (expired && !status) throw new Error('Blockhash expired before confirmation');
 		}
