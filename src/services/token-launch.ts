@@ -325,10 +325,7 @@ export class TokenLaunchService extends BaseService {
 						// A rejected resend says nothing about an earlier broadcast. Poll without sending again.
 						relayAt = Infinity;
 					} else {
-						const retryAfter = error.retryAfter ?? error.data?.resetTime;
-						if (typeof retryAfter === 'string') {
-							relayAt = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter) || 0;
-						}
+						relayAt = getRelayRetryAt(error.retryAfter, error.data?.resetTime);
 					}
 					return null;
 				});
@@ -350,4 +347,16 @@ export class TokenLaunchService extends BaseService {
 		}
 		throw new Error('Timed out waiting for confirmation. Check the signature before resuming.');
 	}
+}
+
+function getRelayRetryAt(retryAfter: string | undefined, resetTime: unknown): number {
+	// Retry-After can be a delay. Bags resetTime is always an absolute time.
+	if (retryAfter) {
+		if (/^\d+$/.test(retryAfter)) return Date.now() + Number(retryAfter) * 1000;
+		const date = Date.parse(retryAfter);
+		if (Number.isFinite(date)) return date;
+	}
+	if (typeof resetTime === 'number') return resetTime * 1000;
+	if (typeof resetTime !== 'string') return 0;
+	return /^\d+$/.test(resetTime) ? Number(resetTime) * 1000 : Date.parse(resetTime) || 0;
 }

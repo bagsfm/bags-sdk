@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createKeyPairFromBytes } from '@solana/keys';
 import { compileTransaction, getBase64EncodedWireTransaction, getSignatureFromTransaction, getTransactionDecoder, partiallySignTransaction } from '@solana/transactions';
-import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import { Connection, Keypair, PublicKey, type SignatureStatus } from '@solana/web3.js';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as helpers from '../../src/utils/helpers';
 import { ApiError, BagsApiClient } from '../../src/api/bags-client';
@@ -23,8 +23,8 @@ const params: LaunchParams = {
 	initialBuyAmount: 123n,
 };
 
-const confirmed = { slot: 1, confirmations: 1, err: null, confirmationStatus: 'confirmed' as const };
-const result = (status: typeof confirmed | null) => ({ context: { slot: 1 }, value: [status] });
+const confirmed: SignatureStatus = { slot: 1, confirmations: 1, err: null, confirmationStatus: 'confirmed' };
+const result = (status: SignatureStatus | null) => ({ context: { slot: 1 }, value: [status] });
 
 beforeEach(() => {
 	vi.spyOn(helpers, 'sleep').mockResolvedValue();
@@ -113,7 +113,8 @@ test('preserves existing signatures and confirms each v1 stage before sending th
 test('stops before submitting an altered message, wrong signer or unmet dependency', async () => {
 	const post = vi.spyOn(BagsApiClient.prototype, 'post').mockResolvedValue('');
 	const tx = await stage('launch');
-	for (const change of [{ messageSha256: 'invalid' }, { requiredSigners: [] }, { dependsOn: ['missing'] }]) {
+	const changes: Partial<LaunchTransactionStage>[] = [{ messageSha256: 'invalid' }, { requiredSigners: [] }, { dependsOn: ['missing'] }];
+	for (const change of changes) {
 		await expect(service.signAndSendLaunch({ contractVersion: 1, transactions: [{ ...tx, ...change }] } as LaunchResponse, launcher)).rejects.toThrow();
 	}
 	expect(post).not.toHaveBeenCalled();
@@ -212,17 +213,24 @@ test('stops polling a stale processed signature after expiry', async () => {
 	expect(post).toHaveBeenCalledTimes(1);
 });
 
-test('polls during a temporary rate limit and resends identical bytes when it lifts', async () => {
+const resetAt = Date.parse('2026-01-01T00:00:06Z');
+test.each([
+	{ hint: 'Retry-After seconds', retryAfter: '4', resetTime: resetAt / 1000 + 60 },
+	{ hint: 'Retry-After date', retryAfter: new Date(resetAt).toUTCString() },
+	{ hint: 'Unix resetTime', resetTime: resetAt / 1000 },
+	{ hint: 'string Unix resetTime', resetTime: String(resetAt / 1000) },
+	{ hint: 'ISO resetTime', resetTime: new Date(resetAt).toISOString() },
+])('polls until $hint and resends identical bytes', async ({ retryAfter, resetTime }) => {
 	const transactions = [await stage('launch')];
 	const signature = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(transactions[0].transaction, 'base64')));
-	const limited = Object.assign(new ApiError('Rate limited', {}, 429), { retryAfter: '4' });
+	const limited = Object.assign(new ApiError('Rate limited', {}, 429, { resetTime }), { retryAfter });
 	const post = vi.spyOn(BagsApiClient.prototype, 'post').mockRejectedValueOnce(new ApiError('Lost reply', {})).mockRejectedValueOnce(limited).mockResolvedValue(signature);
-	let now = 0;
+	let now = resetAt - 6000;
 	vi.spyOn(Date, 'now').mockImplementation(() => now);
 	vi.mocked(helpers.sleep).mockImplementation(async (ms) => {
 		now += ms;
 	});
-	vi.mocked(connection.getSignatureStatuses).mockImplementation(async () => result(now >= 8000 ? confirmed : null));
+	vi.mocked(connection.getSignatureStatuses).mockImplementation(async () => result(now >= resetAt + 2000 ? confirmed : null));
 	await expect(service.signAndSendLaunch({ contractVersion: 1, transactions } as LaunchResponse, launcher)).resolves.toEqual([signature]);
 	expect(post).toHaveBeenCalledTimes(3);
 	expect(post.mock.calls[2]).toEqual(post.mock.calls[0]);
