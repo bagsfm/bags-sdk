@@ -16,7 +16,7 @@ export class BagsApiClient {
 		if (data.success == true) {
 			return data.response;
 		} else {
-			throw new ApiError(data.error, response.config, response.status, data);
+			throw new ApiError(data.error ?? data.response, response.config, response.status, data);
 		}
 	}
 
@@ -43,6 +43,7 @@ export class ApiError extends Error {
 	public url: string;
 	public method?: string;
 	public status?: number;
+	public retryAfter?: string;
 	/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 	public data?: any;
 
@@ -92,6 +93,8 @@ export function createBagsAxiosInstance(baseUrl: string, apiKey: string, additio
 
 				if (d && typeof d === 'object' && 'success' in d && d.success === false && 'error' in d) {
 					msg = d.error as string;
+				} else if (d && typeof d === 'object' && 'response' in d && typeof d.response === 'string') {
+					msg = d.response;
 				} else if (d && typeof d === 'object' && 'message' in d) {
 					msg = d.message as string;
 				} else if (status) {
@@ -104,6 +107,8 @@ export function createBagsAxiosInstance(baseUrl: string, apiKey: string, additio
 			}
 
 			const apiErr = new ApiError(msg, cfg, status, payload);
+			const retryAfter = err.response?.headers?.['retry-after'];
+			if (typeof retryAfter === 'string') apiErr.retryAfter = retryAfter;
 			return Promise.reject(apiErr);
 		}
 	);

@@ -1,11 +1,6 @@
 import { Commitment, Connection } from '@solana/web3.js';
 import { BaseService } from './base';
-import {
-	CreateRobinhoodClaimTransactionsParams,
-	RobinhoodClaimablePositions,
-	RobinhoodClaimTransactions,
-	RobinhoodTopVolumeResponse,
-} from '../types/robinhood';
+import { CreateRobinhoodClaimTransactionsParams, RobinhoodClaimablePositions, RobinhoodClaimTransactions, RobinhoodTopVolumeResponse } from '../types/robinhood';
 
 export class RobinhoodService extends BaseService {
 	constructor(apiKey: string, connection: Connection, commitment: Commitment = 'processed') {

@@ -5,10 +5,7 @@ type BagsSuccessApiResponse<T> = {
 	response: T;
 };
 
-type BagsErrorApiResponse = {
-	success: false;
-	error: string;
-};
+type BagsErrorApiResponse = { success: false } & ({ error: string; response?: never } | { response: string; error?: never });
 
 export type BagsApiResponse<T> = BagsSuccessApiResponse<T> | BagsErrorApiResponse;
 
